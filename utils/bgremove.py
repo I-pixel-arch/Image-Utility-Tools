@@ -1,13 +1,25 @@
-from rembg import remove, new_session
-from PIL import Image
 from io import BytesIO
+from PIL import Image
 
-session = new_session(model_name="u2net")
+
+def _get_session():
+    try:
+        import streamlit as st
+        if "_rembg_session" not in st.session_state:
+            from rembg import new_session
+            st.session_state["_rembg_session"] = new_session(model_name="u2net")
+        return st.session_state["_rembg_session"]
+    except Exception:
+        from rembg import new_session
+        return new_session(model_name="u2net")
+
 
 def remove_background(img: Image.Image) -> Image.Image:
-    img_bytes = BytesIO()
-    img.save(img_bytes, format="PNG")
-    img_bytes = img_bytes.getvalue()
+    from rembg import remove
 
-    output = remove(img_bytes, session=session)
-    return Image.open(BytesIO(output)).convert("RGBA")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    raw = buf.getvalue()
+
+    result_bytes = remove(raw, session=_get_session())
+    return Image.open(BytesIO(result_bytes)).convert("RGBA")

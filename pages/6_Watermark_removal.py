@@ -4,20 +4,26 @@ from PIL import Image, ImageDraw
 
 from utils.watermark import remove_watermark_auto, remove_watermark_with_roi
 from utils.common import pil_to_bytes, images_to_zip
-from pages_shared import apply_dark_theme, hide_multipage_header, upload_and_select_images
+from pages_shared import apply_dark_theme, back_button, upload_and_select_images
 
-# Mouse-based ROI selection
 try:
     from streamlit_image_coordinates import streamlit_image_coordinates
-    COORDS_AVAILABLE = True
+    _COORDS_OK = True
 except ImportError:
-    COORDS_AVAILABLE = False
+    _COORDS_OK = False
 
+def _draw_roi_overlay(img: Image.Image, roi: tuple[int, int, int, int]) -> Image.Image:
+    x, y, w, h = roi
+    preview = img.convert("RGBA")
+    overlay = Image.new("RGBA", preview.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    draw.rectangle([x, y, x + w, y + h], fill=(59, 130, 246, 60), outline=(59, 130, 246, 255), width=3)
+    return Image.alpha_composite(preview, overlay)
 
-def main():
-    st.set_page_config(page_title="Watermark Removal", layout="wide")
+def main() -> None:
+    st.set_page_config(page_title="Watermark Removal", layout="wide", page_icon="🧼")
     apply_dark_theme()
-    hide_multipage_header()
+    back_button()
 
     st.title("🧼 Remove Watermark")
 
@@ -25,214 +31,131 @@ def main():
     if images is None:
         return
 
-    # --- Sidebar Controls ---
     st.sidebar.header("Settings")
     mode = st.sidebar.radio(
         "Removal Mode",
-        ["Automatic", "Manual (Controls)", "Manual (Mouse ROI)"]
+        ["Automatic", "Manual (Controls)", "Manual (Mouse ROI)"],
+    )
+    inpaint_radius = st.sidebar.slider(
+        "Inpaint radius",
+        min_value=1, max_value=15, value=5,
+        help="Larger values fill bigger gaps more smoothly, but can blur detail.",
     )
 
-    roi = None
+    roi: tuple[int, int, int, int] | None = None
     preview_img = active_img.copy()
 
-    # =========================
-    #  Manual (Controls) Mode
-    # =========================
     if mode == "Manual (Controls)":
         st.sidebar.markdown("---")
-        st.sidebar.write("### Define Watermark Area (Sliders)")
-        st.sidebar.info("Use the controls below to cover the watermark with the red box.")
+        st.sidebar.markdown("### Define Watermark Area")
+        img_w, img_h = active_img.size
 
-        w_img, h_img = active_img.size
+        default_x = int(img_w * 0.7)
+        default_y = int(img_h * 0.8)
 
-        # Default top-left (bottom-right area)
-        default_x = int(w_img * 0.7)
-        default_y = int(h_img * 0.8)
+        c1, c2 = st.sidebar.columns(2)
+        x_val = c1.number_input("X", 0, img_w - 1, default_x, step=1)
+        y_val = c2.number_input("Y", 0, img_h - 1, default_y, step=1)
 
-        st.sidebar.markdown("**Position (Top-Left)**")
-        col1, col2 = st.sidebar.columns(2)
-
-        with col1:
-            x_val = st.number_input(
-                "X (px)",
-                min_value=0,
-                max_value=w_img - 1,
-                value=default_x,
-                step=1
-            )
-        with col2:
-            y_val = st.number_input(
-                "Y (px)",
-                min_value=0,
-                max_value=h_img - 1,
-                value=default_y,
-                step=1
-            )
-
-        st.sidebar.markdown("**Region Size**")
-
-        max_w_available = max(1, w_img - x_val)
-        max_h_available = max(1, h_img - y_val)
-
-        safe_w = min(150, max_w_available)
-        safe_h = min(50, max_h_available)
-
-        w_val = st.sidebar.slider(
-            "Width",
-            min_value=1,
-            max_value=max_w_available,
-            value=safe_w
-        )
-
-        h_val = st.sidebar.slider(
-            "Height",
-            min_value=1,
-            max_value=max_h_available,
-            value=safe_h
-        )
+        max_w = max(1, img_w - x_val)
+        max_h = max(1, img_h - y_val)
+        w_val = st.sidebar.slider("Width",  1, max_w, min(150, max_w))
+        h_val = st.sidebar.slider("Height", 1, max_h, min(50,  max_h))
 
         roi = (x_val, y_val, w_val, h_val)
+        preview_img = _draw_roi_overlay(active_img, roi)
 
-        # Draw semi-transparent overlay for preview
-        preview_img = preview_img.convert("RGBA")
-        overlay = Image.new("RGBA", preview_img.size, (0, 0, 0, 0))
-        draw = ImageDraw.Draw(overlay)
-
-        draw.rectangle(
-            [x_val, y_val, x_val + w_val, y_val + h_val],
-            fill=(255, 0, 0, 80),
-            outline=(255, 0, 0, 255),
-            width=3
-        )
-
-        preview_img = Image.alpha_composite(preview_img, overlay)
-
-    # =========================
-    #  Manual (Mouse ROI) Mode
-    # =========================
     elif mode == "Manual (Mouse ROI)":
-        if not COORDS_AVAILABLE:
-            st.sidebar.error("⚠️ `streamlit-image-coordinates` is not installed.")
-            st.sidebar.code("pip install streamlit-image-coordinates")
-        else:
-            st.markdown("### Click twice to define the watermark area")
-            st.caption("First click = top-left corner, second click = bottom-right corner. Click again to reset.")
-
-            # Init session state points
-            if "roi_pt1" not in st.session_state:
-                st.session_state.roi_pt1 = None
-            if "roi_pt2" not in st.session_state:
-                st.session_state.roi_pt2 = None
-
-            # Show interactive image for coordinate picking
-            coords = streamlit_image_coordinates(
-                active_img.convert("RGB"),
-                key="mouse_roi"
+        if not _COORDS_OK:
+            st.error(
+                "`streamlit-image-coordinates` is not installed.\n\n"
+                "Run: `pip install streamlit-image-coordinates`"
             )
+        else:
+            st.markdown("### Click twice to select the watermark area")
+            st.caption("First click = top-left corner · Second click = bottom-right corner")
 
-            # Handle reset button
-            if st.button("🔄 Reset selection (mouse ROI)"):
-                st.session_state.roi_pt1 = None
-                st.session_state.roi_pt2 = None
-                coords = None  # ignore this click
+            for k in ("roi_pt1", "roi_pt2"):
+                if k not in st.session_state:
+                    st.session_state[k] = None
 
-            # Process clicks
+            reset_col, _ = st.columns([1, 4])
+            with reset_col:
+                if st.button("🔄 Reset selection"):
+                    st.session_state.roi_pt1 = None
+                    st.session_state.roi_pt2 = None
+                    st.rerun()         
+
+            coords = streamlit_image_coordinates(active_img.convert("RGB"), key="mouse_roi")
+
             if coords is not None:
-                x_click, y_click = coords["x"], coords["y"]
-
+                cx, cy = int(coords["x"]), int(coords["y"])
                 if st.session_state.roi_pt1 is None:
-                    st.session_state.roi_pt1 = (x_click, y_click)
-                    st.info(f"Top-left set at: ({x_click}, {y_click}). Now click bottom-right.")
-                else:
-                    st.session_state.roi_pt2 = (x_click, y_click)
-                    st.success(f"Bottom-right set at: ({x_click}, {y_click}).")
+                    st.session_state.roi_pt1 = (cx, cy)
+                    st.info(f"Top-left set at ({cx}, {cy}). Now click the bottom-right corner.")
+                elif st.session_state.roi_pt2 is None:
+                    st.session_state.roi_pt2 = (cx, cy)
+                    st.success(f"Bottom-right set at ({cx}, {cy}).")
 
-            pt1 = st.session_state.roi_pt1
-            pt2 = st.session_state.roi_pt2
+            pt1, pt2 = st.session_state.roi_pt1, st.session_state.roi_pt2
 
-            if pt1 is not None and pt2 is not None:
-                x1, y1 = pt1
-                x2, y2 = pt2
-
-                # Normalize to top-left / bottom-right
-                x = int(min(x1, x2))
-                y = int(min(y1, y2))
-                w = int(abs(x2 - x1))
-                h = int(abs(y2 - y1))
-
-                # Avoid zero-size
-                w = max(1, w)
-                h = max(1, h)
-
+            if pt1 and pt2:
+                x = min(pt1[0], pt2[0])
+                y = min(pt1[1], pt2[1])
+                w = max(1, abs(pt2[0] - pt1[0]))
+                h = max(1, abs(pt2[1] - pt1[1]))
                 roi = (x, y, w, h)
-
-                # Draw overlay preview
-                preview_img = preview_img.convert("RGBA")
-                overlay = Image.new("RGBA", preview_img.size, (0, 0, 0, 0))
-                draw = ImageDraw.Draw(overlay)
-                draw.rectangle(
-                    [x, y, x + w, y + h],
-                    fill=(255, 0, 0, 80),
-                    outline=(255, 0, 0, 255),
-                    width=3,
-                )
-                preview_img = Image.alpha_composite(preview_img, overlay)
-
-                st.sidebar.success(f"ROI Selected:\nX={x}, Y={y}, W={w}, H={h}")
+                preview_img = _draw_roi_overlay(active_img, roi)
+                st.sidebar.success(f"ROI: X={x} Y={y} W={w} H={h}")
             else:
-                st.sidebar.info("Click twice on the image to define the region (top-left then bottom-right).")
+                st.sidebar.info("Click twice on the image to define the region.")
 
-    st.markdown("### Selected Image")
-    st.image(preview_img, caption="Active Image", width=700)
-
+    st.markdown("### Preview")
+    st.image(preview_img, use_container_width=True)
     st.markdown("---")
-    disable_run = (mode == "Manual (Mouse ROI)" and roi is None)
 
-    if st.button("✨ Clean Image", type="primary", use_container_width=True, disabled=disable_run):
-        with st.spinner("Processing..."):
-            out_images = []
+    run_disabled = mode == "Manual (Mouse ROI)" and roi is None
 
-            for img in images:
-                try:
-                    if mode == "Automatic":
-                        res = remove_watermark_auto(img)
-                    else:
-                        res = remove_watermark_with_roi(img, roi)
-                    out_images.append(res)
-                except Exception as e:
-                    st.error(f"Error processing image: {e}")
-                    out_images.append(img)  
+    if st.button("✨ Clean Image", type="primary", use_container_width=True, disabled=run_disabled):
+        out_images = []
+        progress = st.progress(0, "Processing…")
+        for i, img in enumerate(images):
+            try:
+                if mode == "Automatic":
+                    result = remove_watermark_auto(img, radius=inpaint_radius)
+                else:
+                    result = remove_watermark_with_roi(img, roi, radius=inpaint_radius)
+                out_images.append(result)
+            except Exception as e:
+                st.error(f"Error on image {i + 1}: {e}")
+                out_images.append(img)
+            progress.progress((i + 1) / len(images))
+        progress.empty()
 
-            st.success("Processing Complete!")
+        st.success("Done!")
+        col1, col2 = st.columns(2)
+        with col1:
+            st.markdown("**Original**")
+            st.image(active_img, use_container_width=True)
+        with col2:
+            st.markdown("**Result**")
+            st.image(out_images[active_idx], use_container_width=True)
 
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown("**Original**")
-                st.image(active_img, use_container_width=True)
-            with col2:
-                st.markdown("**Result**")
-                st.image(out_images[active_idx], use_container_width=True)
-
-            st.markdown("### Download")
-            if len(out_images) == 1:
-                st.download_button(
-                    "⬇️ Download cleaned image",
-                    pil_to_bytes(out_images[0]),
-                    file_name="watermark_removed.png",
-                    mime="image/png"
-                )
-            else:
-                zip_bytes = images_to_zip(
-                    out_images,
-                    file_prefix="watermark_removed",
-                    format="PNG",
-                )
-                st.download_button(
-                    "⬇️ Download all as ZIP",
-                    zip_bytes,
-                    file_name="watermark_removed_batch.zip",
-                    mime="application/zip"
-                )
+        st.markdown("### Download")
+        if len(out_images) == 1:
+            st.download_button(
+                "⬇️ Download cleaned image",
+                pil_to_bytes(out_images[0]),
+                file_name="watermark_removed.png",
+                mime="image/png",
+            )
+        else:
+            st.download_button(
+                "⬇️ Download all as ZIP",
+                images_to_zip(out_images, "watermark_removed", "PNG"),
+                file_name="watermark_removed_batch.zip",
+                mime="application/zip",
+            )
 
 if __name__ == "__main__":
     main()
