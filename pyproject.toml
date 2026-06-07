@@ -1,0 +1,19 @@
+[project]
+name = "image-tools"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.4.6",
+    "onnxruntime>=1.26.0",
+    "opencv-python>=4.13.0.92",
+    "pillow>=12.2.0",
+    "rembg>=2.0.76",
+    "scikit-learn>=1.9.0",
+    "streamlit>=1.58.0",
+    "streamlit-cropper>=0.3.1",
+    "streamlit-drawable-canvas>=0.9.3",
+    "streamlit-image-coordinates>=0.4.0",
+    "streamlit-image-select>=0.6.0",
+]

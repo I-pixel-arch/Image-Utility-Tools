@@ -1,0 +1,11 @@
+streamlit 
+rembg 
+opencv-python 
+streamlit-image-coordinates 
+numpy 
+pillow
+onnxruntime 
+scikit-learn
+streamlit-image-select
+streamlit-drawable-canvas
+streamlit-cropper   
